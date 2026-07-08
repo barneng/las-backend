@@ -1,5 +1,11 @@
-# IDE Related Files
+### IntelliJ IDEA ###
 .idea
+*.iws
+*.iml
+*.ipr
+
+### Apple ###
+.DS_Store
 
 # Compiled class file
 *.class
