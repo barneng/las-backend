@@ -1,0 +1,4 @@
+# Python offline training environment — not part of the Kotlin production build.
+.venv/
+__pycache__/
+*.pyc

@@ -2,11 +2,11 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
 plugins {
-    kotlin("jvm") version "2.0.0"
+    kotlin("jvm")
 }
 
 allprojects {
-    group = "com.las.backend"
+    group = "com.las.backend.app"
 
     apply {
         plugin("kotlin")
@@ -35,7 +35,7 @@ allprojects {
 
     dependencies {
         // Official ONNX Runtime Java/Kotlin bindings
-        implementation("com.microsoft.onnxruntime:onnxruntime:1.18.0")
+        implementation("com.microsoft.onnxruntime:onnxruntime:1.22.0")
 
         // Coroutines for async execution
         implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1")
