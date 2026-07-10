@@ -1,4 +1,4 @@
-package com.las.backend.app.pipeline
+package com.las.backend.pipeline
 
 import java.io.BufferedReader
 import java.io.InputStream

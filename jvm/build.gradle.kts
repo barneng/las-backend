@@ -6,7 +6,7 @@ plugins {
 }
 
 allprojects {
-    group = "com.las.backend.app"
+    group = "com.las.backend"
 
     apply {
         plugin("kotlin")
@@ -31,13 +31,5 @@ allprojects {
 
     repositories {
         mavenCentral()
-    }
-
-    dependencies {
-        // Official ONNX Runtime Java/Kotlin bindings
-        implementation("com.microsoft.onnxruntime:onnxruntime:1.22.0")
-
-        // Coroutines for async execution
-        implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1")
     }
 }

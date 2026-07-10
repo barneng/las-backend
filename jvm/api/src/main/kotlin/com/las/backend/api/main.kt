@@ -1,9 +1,9 @@
-package com.las.backend.app
+package com.las.backend.api
 
-import com.las.backend.app.inference.OnnxSpeciesPredictor
-import com.las.backend.app.pipeline.DnaSequence
-import com.las.backend.app.pipeline.KmerFeatureExtractor
-import com.las.backend.app.pipeline.SequenceQc
+import com.las.backend.inference.OnnxSpeciesPredictor
+import com.las.backend.pipeline.DnaSequence
+import com.las.backend.pipeline.KmerFeatureExtractor
+import com.las.backend.pipeline.SequenceQc
 import kotlinx.coroutines.runBlocking
 
 fun main() = runBlocking {

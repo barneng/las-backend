@@ -1,4 +1,4 @@
-package com.las.backend.app.inference
+package com.las.backend.inference
 
 /** Result of a species classification (Path A). */
 data class SpeciesPrediction(

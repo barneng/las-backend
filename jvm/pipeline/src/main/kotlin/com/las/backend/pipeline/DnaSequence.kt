@@ -1,4 +1,4 @@
-package com.las.backend.app.pipeline
+package com.las.backend.pipeline
 
 /**
  * A single DNA record parsed from a FASTA or FASTQ source.

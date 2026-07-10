@@ -1,4 +1,4 @@
-package com.las.backend.app.pipeline
+package com.las.backend.pipeline
 
 /**
  * Generates a fixed-length k-mer frequency vector for a DNA sequence using

@@ -1,4 +1,4 @@
-package com.las.backend.app.pipeline
+package com.las.backend.pipeline
 
 /**
  * Quality-control and normalization helpers applied to raw [DnaSequence] records

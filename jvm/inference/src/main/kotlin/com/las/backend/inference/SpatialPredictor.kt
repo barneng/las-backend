@@ -1,4 +1,4 @@
-package com.las.backend.app.inference
+package com.las.backend.inference
 
 /**
  * Decoupling contract for Path B (Geographic Provenance / Origin): spatial

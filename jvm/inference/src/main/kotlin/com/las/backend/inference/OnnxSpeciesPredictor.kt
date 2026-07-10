@@ -1,4 +1,4 @@
-package com.las.backend.app.inference
+package com.las.backend.inference
 
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment

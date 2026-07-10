@@ -1,4 +1,4 @@
-package com.las.backend.app.pipeline
+package com.las.backend.pipeline
 
 /**
  * Decoupling contract for turning a [DnaSequence] into a fixed-length numeric
