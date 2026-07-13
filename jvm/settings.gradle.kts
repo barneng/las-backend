@@ -4,7 +4,9 @@ rootProject.name = "las-backend"
 include(
     "pipeline",
     "inference",
+    "messaging",
     "api",
+    "worker",
 )
 
 pluginManagement {
