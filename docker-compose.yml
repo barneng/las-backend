@@ -1,0 +1,48 @@
+services:
+  nats:
+    image: nats:2.10-alpine
+    command: ["-js", "-m", "8222"]
+    ports:
+      - "4222:4222"
+      - "8222:8222"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8222/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  api:
+    build:
+      context: ./jvm
+      dockerfile: Dockerfile
+      args:
+        MODULE: api
+    environment:
+      NATS_URL: nats://nats:4222
+      PORT: "8080"
+      BLOB_DIR: /data/blobs
+    ports:
+      - "${API_PORT:-8080}:8080"
+    volumes:
+      - blobs:/data/blobs
+    depends_on:
+      nats:
+        condition: service_healthy
+
+  worker:
+    build:
+      context: ./jvm
+      dockerfile: Dockerfile
+      args:
+        MODULE: worker
+    environment:
+      NATS_URL: nats://nats:4222
+      BLOB_DIR: /data/blobs
+    volumes:
+      - blobs:/data/blobs
+    depends_on:
+      nats:
+        condition: service_healthy
+
+volumes:
+  blobs:
