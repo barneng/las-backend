@@ -9,6 +9,7 @@ import com.las.backend.messaging.NatsConfig
 import com.las.backend.messaging.NatsJetStreamDispatcher
 import com.las.backend.messaging.NatsKvJobStore
 import com.las.backend.messaging.NatsTopology
+import org.slf4j.LoggerFactory
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
@@ -23,7 +24,6 @@ import io.ktor.server.response.respond
 import io.ktor.server.routing.routing
 import io.nats.client.Connection
 import kotlinx.serialization.json.Json
-import org.slf4j.LoggerFactory
 import org.slf4j.event.Level
 
 private val logger = LoggerFactory.getLogger("com.las.backend.api.Main")
