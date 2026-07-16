@@ -1,0 +1,31 @@
+{
+  "model_filename": "tree_species_model.onnx",
+  "sha256": "0270995647f93655afd4714efa8bdfbf0f97f186cf7a92086e7973901ed1a654",
+  "train_accuracy": 0.8035555555555556,
+  "test_accuracy": 0.8226666666666667,
+  "label_order": [
+    "Quercus robur",
+    "Pinus sylvestris",
+    "Fagus sylvatica",
+    "Betula pendula"
+  ],
+  "feature_dim": 64,
+  "k": 3,
+  "n_per_class": 750,
+  "seed": 42,
+  "qc_report": {
+    "input_count": 3000,
+    "kept_count": 3000,
+    "dropped_count": 0,
+    "dropped_too_short": 0,
+    "dropped_too_ambiguous": 0,
+    "min_len": 50,
+    "max_non_acgt_frac": 0.05
+  },
+  "parity": {
+    "golden_vector_ok": true,
+    "pytest_returncode": 0,
+    "onnx_agreement": 1.0
+  },
+  "timestamp": "2026-07-16T12:29:07.019561+00:00"
+}

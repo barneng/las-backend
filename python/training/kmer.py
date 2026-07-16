@@ -2,7 +2,7 @@
 on the Python (offline training) side.
 
 This module MUST replicate `KmerFeatureExtractor.kt`
-(app/src/main/kotlin/com/las/backend/app/pipeline/KmerFeatureExtractor.kt)
+(jvm/pipeline/src/main/kotlin/com/las/backend/pipeline/KmerFeatureExtractor.kt)
 exactly, since the trained ONNX model is only valid if the features it was
 trained on match the features the Kotlin inference path produces at
 runtime. Do NOT change the semantics here without also updating (and

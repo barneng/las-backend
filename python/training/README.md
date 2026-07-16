@@ -4,7 +4,7 @@ This directory is the **Python offline training phase** described in the
 project brief: models are developed offline against representative data
 and compiled to ONNX for the Kotlin production inference workers to load
 and execute natively via the ONNX Runtime Java API. It is intentionally
-kept separate from the Kotlin production code under `app/` — no Python
+kept separate from the Kotlin production code under `jvm/` — no Python
 code ships to production, only the resulting `.onnx` artifact.
 
 Currently this trains **Path A: Species Identification** (categorical
@@ -45,8 +45,9 @@ This will:
    `onnxruntime.InferenceSession`, run the held-out test set through it,
    and assert the ONNX probability-argmax predictions match sklearn's
    `predict()` exactly.
-6. Overwrite `../app/src/main/resources/models/tree_species_model.onnx`
-   with the newly trained model and print its final byte size.
+6. Overwrite `../../jvm/inference/src/main/resources/models/tree_species_model.onnx`
+   (resolved robustly relative to this file's location, not the CWD) with
+   the newly trained model and print its final byte size.
 
 ## Model signature
 
@@ -61,7 +62,7 @@ This will:
 
 Class index → species name, matching
 `OnnxSpeciesPredictor.DEFAULT_LABELS` in
-`app/src/main/kotlin/com/las/backend/app/inference/OnnxSpeciesPredictor.kt`
+`jvm/inference/src/main/kotlin/com/las/backend/inference/OnnxSpeciesPredictor.kt`
 **exactly**:
 
 | Index | Species            |
@@ -78,7 +79,7 @@ source of truth for `LABELS` in `train.py`.
 
 `kmer.py` is the single source of truth for featurization on the Python
 side, and it is written to replicate
-`app/src/main/kotlin/com/las/backend/app/pipeline/KmerFeatureExtractor.kt`
+`jvm/pipeline/src/main/kotlin/com/las/backend/pipeline/KmerFeatureExtractor.kt`
 bit-for-bit:
 
 - `k = 3` → feature dimension `4^3 = 64`.
@@ -97,6 +98,50 @@ bit-for-bit:
 **The Python side conforms to the Kotlin implementation, not the other
 way around** — do not change `kmer.py`'s semantics without re-verifying
 against `KmerFeatureExtractor.kt`.
+
+## Prefect-orchestrated training flow
+
+`flow.py` wraps the same training logic (now refactored into discrete step
+functions in `train.py`: `generate_data`, `run_qc`, `featurize`,
+`train_model`, `export_onnx`, `validate_onnx`) in a Prefect flow, to prove
+the training -> inference lifecycle end-to-end with an explicit
+parity-gate before anything is published.
+
+Run it with:
+
+```bash
+.venv/bin/python flow.py
+```
+
+Pipeline stages (each a Prefect `@task`):
+
+1. **generate** — synthesize the labeled dataset (`train.generate_data`).
+2. **qc** — NEW quality-control step (`train.run_qc`): discards sequences
+   shorter than `MIN_SEQUENCE_LENGTH` or with more than
+   `MAX_NON_ACGT_FRACTION` non-ACGT characters. Returns a small report
+   (kept/dropped counts and reasons) that ends up in the published
+   manifest.
+3. **featurize** — k-mer vectorize via `kmer.kmer_vector` (unchanged).
+4. **train** — stratified train/test split + `LogisticRegression` fit;
+   returns train/test accuracy and a per-class report.
+5. **export** — compile to ONNX (`skl2onnx`, `zipmap=False`, opset 15) and
+   write it to `jvm/inference/src/main/resources/models/tree_species_model.onnx`
+   (resolved robustly via `Path(__file__).resolve()`, not the CWD).
+6. **parity_validate** — the hard gate: re-checks the k-mer golden vector
+   for `"ACGACG"` at k=3 (must be all-zero except idx6=0.5, idx24=0.25,
+   idx33=0.25, mirroring `KmerFeatureExtractorTest.kt`), runs the full
+   `pytest test_kmer.py` suite as a subprocess, and checks ONNX-vs-sklearn
+   prediction agreement. **If either the golden-vector check or the pytest
+   suite fails, the flow raises and `publish` never runs** — the
+   previously-deployed model under `jvm/inference` is left untouched.
+7. **publish** — writes a sibling `model_manifest.json` next to the `.onnx`
+   file, containing the model filename, its SHA-256, train/test accuracy,
+   the label order, `feature_dim` (64), `k` (3), `n_per_class`, `seed`, the
+   QC report, the parity-check results, and a UTC timestamp.
+
+Note that `train.py` still works standalone (`python train.py` runs the
+same steps via a plain `main()`, without Prefect) — `flow.py` is an
+orchestration layer on top, not a replacement.
 
 ## Synthetic data
 

@@ -8,3 +8,8 @@ onnxruntime==1.19.2
 
 # Test-only dependency for test_kmer.py (Kotlin/Python k-mer feature-parity test).
 pytest==8.4.2
+
+# Orchestration for the training -> inference lifecycle (flow.py). Latest
+# release verified to install cleanly (no dependency conflicts with the
+# pins above) on Python 3.9.
+prefect==3.4.25
