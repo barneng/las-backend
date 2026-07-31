@@ -7,9 +7,20 @@ and execute natively via the ONNX Runtime Java API. It is intentionally
 kept separate from the Kotlin production code under `jvm/` — no Python
 code ships to production, only the resulting `.onnx` artifact.
 
-Currently this trains **Path A: Species Identification** (categorical
-classification), using synthetic data as a stand-in for real curated
-FASTA/FASTQ genomic sequences (chloroplast/nuclear marker regions).
+This trains both prediction paths from the project brief, using synthetic data as a
+stand-in for real curated FASTA/FASTQ genomic sequences (chloroplast/nuclear marker
+regions):
+
+- **Path A: Species Identification** (categorical classification) — `train.py` /
+  `flow.py`, documented below.
+- **Path B: Geographic Provenance** (spatial regression to a projected GPS
+  coordinate) — `train_spatial.py` / `flow_spatial.py`, documented in its own
+  section near the end of this file.
+
+Both paths share the same featurization contract (`kmer.py`) and QC step
+(`train.run_qc`), so everything below about those two is common to both — the
+per-path sections cover only what differs (the synthetic generator, the model
+type, and the ONNX signature).
 
 ## Setup
 
@@ -154,3 +165,76 @@ species-specific short motifs injected at random positions. Generation is
 deterministic given a seed. When real reference sequences become
 available, swap `synth_data.generate_dataset()` for a loader over the
 real corpus — `kmer.py` and the rest of `train.py` do not need to change.
+
+## Path B: Geographic Provenance (regression)
+
+`train_spatial.py` (and its Prefect wrapper, `flow_spatial.py`) trains the
+provenance regressor consumed by `:inference`'s `OnnxSpatialPredictor`
+(`jvm/inference/src/main/resources/models/tree_provenance_model.onnx`).
+Structurally it mirrors `train.py`/`flow.py` exactly — same
+`generate → qc → featurize → train → export → parity_validate → publish`
+shape — so this section only covers what's different.
+
+```bash
+.venv/bin/python train_spatial.py     # generate data → featurize → fit → export + validate ONNX
+.venv/bin/python flow_spatial.py      # Prefect-orchestrated, parity-gated version
+.venv/bin/python -m pytest test_spatial.py -v
+```
+
+### Synthetic provenance regions
+
+`synth_geo_data.py` defines 5 named micro-regions (`REGION_NAMES` /
+`REGION_CENTERS`), each a real-ish European tree-collection site (New Forest UK,
+Fontainebleau FR, Black Forest DE, Białowieża PL, Southern Norway) spread several
+degrees of latitude/longitude apart. Each region draws sequences from its own
+tilted nucleotide composition and short injected motifs — the same generative
+approach as `synth_data.py` — but the regression target is **continuous**: every
+sequence's (latitude, longitude) label is its region's center plus Gaussian
+jitter (`DEFAULT_JITTER_SIGMA_LAT`/`_LON`), so individuals within a region still
+vary rather than collapsing onto one point per class.
+
+The per-region composition tilt (`_DELTA = 0.08`) is larger than Path A's
+(`0.035`): regressing a continuous coordinate from 5 widely-spaced, non-adjacent
+regions needs a stronger signal than discrete 4-way classification does — at
+Path A's tilt, a fitted regressor barely beat a "always predict the mean
+coordinate" baseline.
+
+### Why a `RandomForestRegressor`, not `LogisticRegression`/`Ridge`
+
+Path A's classifier and a linear regressor (`Ridge`) were both tried for Path B;
+`Ridge` plateaued barely above the mean-coordinate baseline regardless of
+regularization strength — the discrete-cluster structure of 5 separated regions
+isn't something a single linear map from k-mer composition to (lat, lon) can
+exploit well. A shallow `RandomForestRegressor` (`N_ESTIMATORS = 200`,
+`MAX_DEPTH = 4`) fits it cleanly with no train/test generalization gap
+(`train_model`'s metrics), consistent with the project brief's steer toward tree
+ensembles (Scikit-Learn/LightGBM) for genomic-marker models. It supports
+multi-output regression natively — one `RandomForestRegressor` instance predicts
+both `[latitude, longitude]` per call, so the exported ONNX graph has a single
+float32 `[N, 2]` output, same as Path A's classifier has a single probability
+tensor.
+
+`export_onnx` passes `final_types` explicitly to `skl2onnx.to_onnx`: its
+`RandomForestRegressor` converter mis-declares this multi-output shape as
+`[N, 1]` even though the runtime output is correctly `[N, 2]`, which otherwise
+makes ONNX Runtime log a shape-mismatch warning on every inference call.
+
+### Model signature
+
+- **Input**: `kmer_vector`, `float32`, shape `[batch, 64]` — identical to Path A.
+- **Output**: `variable`, `float32`, shape `[batch, 2]` — `[latitude, longitude]`
+  in decimal degrees (WGS84). No `zipmap`/label-tensor ambiguity to resolve on
+  the Kotlin side, unlike Path A's classifier.
+
+### Validation
+
+Because the output is continuous, `validate_onnx` doesn't use Path A's exact
+argmax-agreement check — instead it asserts the maximum absolute per-coordinate
+difference between ONNX and sklearn predictions stays within a tight tolerance
+(`atol=1e-3` degrees; observed agreement is ~1e-5 degrees). `flow_spatial.py`'s
+`parity_validate` task gates publishing on this, plus the same k-mer
+golden-vector check and `test_kmer.py` run Path A's gate uses (the featurization
+contract is shared, so there's nothing provenance-specific to re-verify there).
+The manifest (`provenance_model_manifest.json`) additionally reports train/test
+MAE per axis (degrees) and mean haversine error (km) against a mean-coordinate
+baseline, so a regression in model quality is visible at a glance.

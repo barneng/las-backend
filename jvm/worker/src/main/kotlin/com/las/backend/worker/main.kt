@@ -1,5 +1,6 @@
 package com.las.backend.worker
 
+import com.las.backend.inference.OnnxSpatialPredictor
 import com.las.backend.inference.OnnxSpeciesPredictor
 import com.las.backend.messaging.LocalFsBlobStore
 import com.las.backend.messaging.NatsBootstrap
@@ -24,9 +25,10 @@ fun main() {
     val kv = nc.keyValue(NatsTopology.JOB_STATUS_BUCKET)
 
     val speciesPredictor = OnnxSpeciesPredictor("models/tree_species_model.onnx")
+    val spatialPredictor = OnnxSpatialPredictor("models/tree_provenance_model.onnx")
     val jobStore = NatsKvJobStore(kv)
     val blobStore = LocalFsBlobStore()
-    val runner = AnalysisRunner(jobStore, blobStore, speciesPredictor)
+    val runner = AnalysisRunner(jobStore, blobStore, speciesPredictor, spatialPredictor)
 
     // Application-scoped coroutine scope for the consumer loop. SupervisorJob so a failure
     // processing one message doesn't tear down the loop itself (AnalysisRunner/JobConsumer
@@ -45,6 +47,7 @@ fun main() {
                 logger.warn("Error while stopping JobConsumer", e)
             }
             speciesPredictor.close()
+            spatialPredictor.close()
             nc.close()
             shutdownLatch.countDown()
         }

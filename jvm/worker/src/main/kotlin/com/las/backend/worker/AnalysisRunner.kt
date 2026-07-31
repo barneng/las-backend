@@ -1,5 +1,6 @@
 package com.las.backend.worker
 
+import com.las.backend.inference.SpatialPredictor
 import com.las.backend.inference.SpeciesPredictor
 import com.las.backend.messaging.AnalysisTask
 import com.las.backend.messaging.BlobStore
@@ -19,7 +20,8 @@ import org.slf4j.LoggerFactory
 /**
  * The actual analysis pipeline: given an [AnalysisTask], opens the blob it points at via
  * [BlobStore], streams it through the right [SequenceReader] -> [SequenceQc] ->
- * [KmerFeatureExtractor] -> [SpeciesPredictor], updating [JobStore] as it goes.
+ * [KmerFeatureExtractor] -> [SpeciesPredictor] + [SpatialPredictor] (Path A and Path B), updating
+ * [JobStore] as it goes.
  *
  * This is a direct move of what used to be `InProcessDispatcher.process` in :api — the pipeline
  * logic itself is unchanged, it just now runs inside a K8s worker pod instead of the API process,
@@ -29,6 +31,7 @@ class AnalysisRunner(
     private val jobStore: JobStore,
     private val blobStore: BlobStore,
     private val speciesPredictor: SpeciesPredictor,
+    private val spatialPredictor: SpatialPredictor,
     private val k: Int = 3
 ) {
     private val logger = LoggerFactory.getLogger(AnalysisRunner::class.java)
@@ -54,13 +57,17 @@ class AnalysisRunner(
 
                     val features = featureExtractor.extract(normalized)
                     val prediction = speciesPredictor.predict(features)
+                    val provenance = spatialPredictor.predict(features)
 
                     jobStore.appendResult(
                         task.jobId,
                         SequenceResult(
                             sequenceId = normalized.id,
                             speciesName = prediction.speciesName,
-                            confidence = prediction.confidence
+                            confidence = prediction.confidence,
+                            provenanceLatitude = provenance.coordinate.latitude,
+                            provenanceLongitude = provenance.coordinate.longitude,
+                            provenanceConfidence = provenance.confidence
                         )
                     )
                     processed += 1

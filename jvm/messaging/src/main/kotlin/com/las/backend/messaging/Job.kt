@@ -14,12 +14,19 @@ enum class JobStatus {
     FAILED
 }
 
-/** The per-sequence outcome of running Path A (species classification) on one DNA record. */
+/**
+ * The per-sequence outcome of running Path A (species classification) and Path B (geographic
+ * provenance regression) on one DNA record. The provenance fields are nullable/defaulted so
+ * existing JSON (and any deployment that only runs Path A) still round-trips unchanged.
+ */
 @Serializable
 data class SequenceResult(
     val sequenceId: String,
     val speciesName: String,
-    val confidence: Float
+    val confidence: Float,
+    val provenanceLatitude: Double? = null,
+    val provenanceLongitude: Double? = null,
+    val provenanceConfidence: Float? = null
 )
 
 /**

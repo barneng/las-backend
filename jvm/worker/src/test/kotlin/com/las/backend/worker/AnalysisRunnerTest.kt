@@ -1,5 +1,6 @@
 package com.las.backend.worker
 
+import com.las.backend.inference.OnnxSpatialPredictor
 import com.las.backend.inference.OnnxSpeciesPredictor
 import com.las.backend.messaging.AnalysisTask
 import com.las.backend.messaging.InMemoryJobStore
@@ -19,16 +20,18 @@ import kotlin.test.assertTrue
 
 class AnalysisRunnerTest {
 
-    // Real, bundled ONNX model, exactly as :worker's main.kt constructs it. Species labels come
-    // from OnnxSpeciesPredictor.DEFAULT_LABELS.
+    // Real, bundled ONNX models, exactly as :worker's main.kt constructs them. Species labels
+    // come from OnnxSpeciesPredictor.DEFAULT_LABELS.
     private fun newPredictor() = OnnxSpeciesPredictor("models/tree_species_model.onnx")
+    private fun newSpatialPredictor() = OnnxSpatialPredictor("models/tree_provenance_model.onnx")
 
     @Test
     fun `FASTA blob with 3 records completes the job with 3 valid SequenceResults`(@TempDir tempDir: Path) = runTest {
         val jobStore = InMemoryJobStore()
         val blobStore = LocalFsBlobStore(tempDir)
         newPredictor().use { predictor ->
-            val runner = AnalysisRunner(jobStore, blobStore, predictor)
+        newSpatialPredictor().use { spatialPredictor ->
+            val runner = AnalysisRunner(jobStore, blobStore, predictor, spatialPredictor)
 
             val fasta = """
                 >seq1
@@ -60,8 +63,13 @@ class AnalysisRunnerTest {
                     "unexpected species label: ${result.speciesName}"
                 )
                 assertTrue(result.confidence in 0.0f..1.0f)
+                assertNotNull(result.provenanceLatitude)
+                assertNotNull(result.provenanceLongitude)
+                assertTrue(result.provenanceLatitude!! in -90.0..90.0)
+                assertTrue(result.provenanceLongitude!! in -180.0..180.0)
             }
             assertEquals(listOf("seq1", "seq2", "seq3"), job.results.map { it.sequenceId })
+        }
         }
     }
 
@@ -70,7 +78,8 @@ class AnalysisRunnerTest {
         val jobStore = InMemoryJobStore()
         val blobStore = LocalFsBlobStore(tempDir)
         newPredictor().use { predictor ->
-            val runner = AnalysisRunner(jobStore, blobStore, predictor)
+        newSpatialPredictor().use { spatialPredictor ->
+            val runner = AnalysisRunner(jobStore, blobStore, predictor, spatialPredictor)
 
             val fastq = """
                 @seq1
@@ -96,6 +105,7 @@ class AnalysisRunnerTest {
             assertEquals(2, job.results.size)
             assertEquals(listOf("seq1", "seq2"), job.results.map { it.sequenceId })
         }
+        }
     }
 
     @Test
@@ -103,7 +113,8 @@ class AnalysisRunnerTest {
         val jobStore = InMemoryJobStore()
         val blobStore = LocalFsBlobStore(tempDir)
         newPredictor().use { predictor ->
-            val runner = AnalysisRunner(jobStore, blobStore, predictor)
+        newSpatialPredictor().use { spatialPredictor ->
+            val runner = AnalysisRunner(jobStore, blobStore, predictor, spatialPredictor)
 
             val jobId = "job-empty"
             val blobKey = "$jobId.seq"
@@ -120,6 +131,7 @@ class AnalysisRunnerTest {
             assertEquals(0, job.results.size)
             assertEquals(0, job.totalSequences)
         }
+        }
     }
 
     @Test
@@ -127,7 +139,8 @@ class AnalysisRunnerTest {
         val jobStore = InMemoryJobStore()
         val blobStore = LocalFsBlobStore(tempDir)
         newPredictor().use { predictor ->
-            val runner = AnalysisRunner(jobStore, blobStore, predictor)
+        newSpatialPredictor().use { spatialPredictor ->
+            val runner = AnalysisRunner(jobStore, blobStore, predictor, spatialPredictor)
 
             // Malformed FASTQ: header line doesn't start with '@' -> FastqReader.read throws
             // IllegalArgumentException while AnalysisRunner is iterating the sequence.
@@ -145,6 +158,7 @@ class AnalysisRunnerTest {
             assertEquals(JobStatus.FAILED, job.status)
             assertNotNull(job.error)
         }
+        }
     }
 
     @Test
@@ -152,7 +166,8 @@ class AnalysisRunnerTest {
         val jobStore = InMemoryJobStore()
         val blobStore = LocalFsBlobStore(tempDir)
         newPredictor().use { predictor ->
-            val runner = AnalysisRunner(jobStore, blobStore, predictor)
+        newSpatialPredictor().use { spatialPredictor ->
+            val runner = AnalysisRunner(jobStore, blobStore, predictor, spatialPredictor)
 
             val jobId = "job-missing-blob"
             jobStore.create(jobId)
@@ -165,6 +180,7 @@ class AnalysisRunnerTest {
             assertEquals(JobStatus.FAILED, job.status)
             assertNotNull(job.error)
         }
+        }
     }
 
     @Test
@@ -172,7 +188,8 @@ class AnalysisRunnerTest {
         val jobStore = InMemoryJobStore()
         val blobStore = LocalFsBlobStore(tempDir)
         newPredictor().use { predictor ->
-            val runner = AnalysisRunner(jobStore, blobStore, predictor)
+        newSpatialPredictor().use { spatialPredictor ->
+            val runner = AnalysisRunner(jobStore, blobStore, predictor, spatialPredictor)
 
             val jobId = "job-cleanup"
             val blobKey = "$jobId.seq"
@@ -182,6 +199,7 @@ class AnalysisRunnerTest {
             runner.run(AnalysisTask(jobId = jobId, blobKey = blobKey, format = SequenceFormat.FASTA))
 
             assertTrue(Files.notExists(tempDir.resolve(blobKey)))
+        }
         }
     }
 }

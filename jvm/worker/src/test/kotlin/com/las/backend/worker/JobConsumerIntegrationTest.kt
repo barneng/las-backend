@@ -1,5 +1,6 @@
 package com.las.backend.worker
 
+import com.las.backend.inference.OnnxSpatialPredictor
 import com.las.backend.inference.OnnxSpeciesPredictor
 import com.las.backend.messaging.AnalysisTask
 import com.las.backend.messaging.InMemoryJobStore
@@ -87,7 +88,8 @@ class JobConsumerIntegrationTest {
         val blobStore = LocalFsBlobStore(tempDir)
 
         OnnxSpeciesPredictor("models/tree_species_model.onnx").use { predictor ->
-            val runner = AnalysisRunner(jobStore, blobStore, predictor)
+        OnnxSpatialPredictor("models/tree_provenance_model.onnx").use { spatialPredictor ->
+            val runner = AnalysisRunner(jobStore, blobStore, predictor, spatialPredictor)
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
             val consumer = JobConsumer(js, jsm, runner, scope)
             consumer.start()
@@ -121,6 +123,7 @@ class JobConsumerIntegrationTest {
                 // stream and collide with a later test run.
                 jsm.deleteConsumer(NatsTopology.ANALYSIS_STREAM, NatsTopology.WORKER_DURABLE_CONSUMER)
             }
+        }
         }
     }
 }

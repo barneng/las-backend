@@ -2,7 +2,8 @@
 
 Modular tree-DNA analysis pipeline. Ingests FASTA/FASTQ sequences and runs them
 through a decoupled, cloud-native pipeline to determine **species identification**
-(categorical) and, in future, **geographic provenance** (spatial regression).
+(categorical) and **geographic provenance** (spatial regression to a projected
+GPS coordinate).
 
 > This is the discovery-phase repository while the architecture is worked out.
 > See [`CLAUDE.md`](CLAUDE.md) for the full target-architecture brief.
@@ -18,8 +19,9 @@ through a decoupled, cloud-native pipeline to determine **species identification
 
 The API accepts a sequence upload, stores the raw blob, creates a job, and
 publishes a task to NATS JetStream. A worker consumes the task via a durable
-pull consumer, runs QC + feature extraction + ONNX species prediction, and
-writes the result back to the NATS Key-Value store, which the API polls.
+pull consumer, runs QC + feature extraction + ONNX species prediction + ONNX
+provenance regression, and writes the result back to the NATS Key-Value
+store, which the API polls.
 
 ## Repository layout
 
@@ -119,6 +121,8 @@ curl -s -XPOST "http://localhost:8080/api/v1/jobs" \
 
 # The response is 202 with a Location header. Poll it:
 curl -s "http://localhost:8080/api/v1/jobs/{id}"
+# Each completed result carries both predictions: speciesName/confidence (Path A) and
+# provenanceLatitude/provenanceLongitude/provenanceConfidence (Path B).
 
 # Liveness + NATS connectivity:
 curl -s "http://localhost:8080/health"
@@ -164,15 +168,24 @@ cd jvm && ./gradlew test
 
 ## Python training (offline)
 
-Regenerates the ONNX model artifact consumed by `:inference`
-(`jvm/inference/src/main/resources/models/tree_species_model.onnx`). The model is
-currently trained on **synthetic** data; `kmer.py` is written to match the JVM
-`KmerFeatureExtractor` bit-for-bit.
+Regenerates the ONNX model artifacts consumed by `:inference`, one per prediction path.
+Both are currently trained on **synthetic** data; `kmer.py` is written to match the JVM
+`KmerFeatureExtractor` bit-for-bit and is shared by both paths.
 
 ```bash
 cd python/training
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-.venv/bin/python train.py     # generate data → featurize → fit → export + validate ONNX
-.venv/bin/python -m pytest    # feature-parity tests (test_kmer.py)
+
+# Path A — species classification (tree_species_model.onnx)
+.venv/bin/python train.py           # or flow.py for the Prefect-orchestrated, parity-gated version
+
+# Path B — geographic provenance regression (tree_provenance_model.onnx)
+.venv/bin/python train_spatial.py   # or flow_spatial.py for the Prefect-orchestrated, parity-gated version
+
+.venv/bin/python -m pytest          # feature-parity + regression tests (test_kmer.py, test_spatial.py)
 ```
+
+See [`python/training/README.md`](python/training/README.md) for the full breakdown of
+both pipelines, including the synthetic provenance regions and why Path B's regressor
+(`RandomForestRegressor`) differs from Path A's (`LogisticRegression`).
