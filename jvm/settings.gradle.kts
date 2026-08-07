@@ -3,6 +3,7 @@ import org.gradle.kotlin.dsl.kotlin
 rootProject.name = "las-backend"
 include(
     "pipeline",
+    "genotyping",
     "inference",
     "messaging",
     "api",

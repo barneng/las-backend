@@ -84,15 +84,40 @@ def model_output_path() -> Path:
 
 
 def generate_data(
-    seed: int = SEED, n_per_region: int = 750
+    seed: int = SEED,
+    n_per_region: int = 750,
+    source: str = "synthetic",
+    refresh_cache: bool = False,
 ) -> tuple[list[str], list[tuple[float, float]]]:
-    """Step 1: generate the synthetic labeled dataset.
+    """Step 1: obtain the labeled dataset.
+
+    `source="synthetic"` (default): generates a deterministic synthetic
+    dataset via `synth_geo_data.generate_geo_dataset` — `n_per_region`
+    sequences per named micro-region, exactly, each labeled with its
+    region's center plus Gaussian jitter.
+
+    `source="ncbi"`: fetches real sequences from NCBI GenBank that carry a
+    parsable `/lat_lon` collection-site qualifier, via
+    `ncbi_source.fetch_geo_dataset` — real coordinates, no synthetic jitter.
+    `n_per_region` is used as a per-species fetch cap (not an exact count;
+    only a minority of records carry usable coordinates, see
+    `ncbi_source`'s module docstring), and there are no fixed named regions
+    in this case. `seed` is ignored. `refresh_cache` forces re-fetching from
+    NCBI instead of reusing any cached raw records.
 
     Returns (sequences, coordinates) — parallel lists; coordinates are
-    (latitude, longitude) tuples matching REGION_CENTERS order.
+    (latitude, longitude) tuples.
     """
-    sequences, coordinates = generate_geo_dataset(n_per_region=n_per_region, seed=seed)
-    return sequences, coordinates
+    if source == "synthetic":
+        return generate_geo_dataset(n_per_region=n_per_region, seed=seed)
+    elif source == "ncbi":
+        import ncbi_source
+
+        return ncbi_source.fetch_geo_dataset(
+            max_per_species=n_per_region, refresh_cache=refresh_cache
+        )
+    else:
+        raise ValueError(f"Unknown data source: {source!r} (expected 'synthetic' or 'ncbi')")
 
 
 def featurize(sequences: list[str]) -> np.ndarray:
@@ -226,13 +251,18 @@ def validate_onnx(
     return max_abs_diff
 
 
-def main() -> None:
+def main(source: str = "synthetic", n_per_region: int = 750, refresh_cache: bool = False) -> None:
     output_path = model_output_path()
 
-    print("=== 1. Generating synthetic geo-tagged dataset ===")
-    sequences, coordinates = generate_data(seed=SEED, n_per_region=750)
-    print(f"Generated {len(sequences)} sequences across {len(REGION_NAMES)} regions "
-          f"({len(sequences) // len(REGION_NAMES)} per region).")
+    print(f"=== 1. Generating geo-tagged dataset (source={source}) ===")
+    sequences, coordinates = generate_data(
+        seed=SEED, n_per_region=n_per_region, source=source, refresh_cache=refresh_cache
+    )
+    if source == "synthetic":
+        print(f"Generated {len(sequences)} sequences across {len(REGION_NAMES)} regions "
+              f"({len(sequences) // len(REGION_NAMES)} per region).")
+    else:
+        print(f"Fetched {len(sequences)} real geo-tagged sequences from NCBI.")
 
     print("\n=== 2. Quality control ===")
     sequences, coordinates, qc_report = train_mod.run_qc(sequences, coordinates)
@@ -263,4 +293,21 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Train the tree provenance regressor (Path B).")
+    parser.add_argument(
+        "--data-source", choices=["synthetic", "ncbi"], default="synthetic",
+        help="'synthetic' (default): generated in-process. 'ncbi': real geo-tagged "
+             "sequences fetched from NCBI GenBank (requires NCBI_EMAIL env var).",
+    )
+    parser.add_argument(
+        "--n-per-region", type=int, default=750,
+        help="Synthetic: exact sequences per region. NCBI: per-species fetch cap.",
+    )
+    parser.add_argument(
+        "--refresh-cache", action="store_true",
+        help="NCBI only: force re-fetch instead of reusing cached raw records.",
+    )
+    args = parser.parse_args()
+    main(source=args.data_source, n_per_region=args.n_per_region, refresh_cache=args.refresh_cache)

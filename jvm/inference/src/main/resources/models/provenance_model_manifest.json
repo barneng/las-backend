@@ -1,48 +1,19 @@
 {
   "model_filename": "tree_provenance_model.onnx",
-  "sha256": "5c79d8ef64f4712cc322801e5203fbe7885e121aabd7b43cdbf98f0b57b1c9a2",
-  "train_mae_lat_deg": 1.8988840003215426,
-  "train_mae_lon_deg": 2.4741167241926623,
-  "test_mae_lat_deg": 1.803477597223497,
-  "test_mae_lon_deg": 2.5787268914725723,
-  "test_mean_error_km": 305.0816781533968,
-  "baseline_mean_error_km": 726.7440879583168,
-  "region_names": [
-    "New Forest, UK",
-    "Fontainebleau, FR",
-    "Black Forest, DE",
-    "Bialowieza, PL",
-    "Southern Norway"
-  ],
-  "region_centers": [
-    [
-      50.8,
-      -1.6
-    ],
-    [
-      48.4,
-      2.7
-    ],
-    [
-      48.1,
-      8.2
-    ],
-    [
-      52.7,
-      23.9
-    ],
-    [
-      59.9,
-      8.5
-    ]
-  ],
+  "sha256": "841ad561feffdecf254d9c0839413ecc23b49d35b1fcb762b3029673da82f67c",
+  "train_mae_lat_deg": 2.242906605163071,
+  "train_mae_lon_deg": 15.709048787318471,
+  "test_mae_lat_deg": 3.123284638779116,
+  "test_mae_lon_deg": 23.18116401451907,
+  "test_mean_error_km": 1649.0966414942095,
+  "baseline_mean_error_km": 1796.9961574355293,
   "feature_dim": 64,
   "k": 3,
   "n_per_region": 750,
   "seed": 42,
   "qc_report": {
-    "input_count": 3750,
-    "kept_count": 3750,
+    "input_count": 128,
+    "kept_count": 128,
     "dropped_count": 0,
     "dropped_too_short": 0,
     "dropped_too_ambiguous": 0,
@@ -52,7 +23,24 @@
   "parity": {
     "golden_vector_ok": true,
     "pytest_returncode": 0,
-    "onnx_max_abs_diff_deg": 9.186413286954576e-06
+    "onnx_max_abs_diff_deg": 4.390414630961459e-05
   },
-  "timestamp": "2026-07-30T14:27:39.116394+00:00"
+  "timestamp": "2026-08-07T12:09:06.716214+00:00",
+  "data_provenance": {
+    "source": "ncbi",
+    "marker_genes": [
+      "rbcL",
+      "matK",
+      "ITS"
+    ],
+    "species_queried": [
+      "Quercus robur",
+      "Pinus sylvestris",
+      "Fagus sylvatica",
+      "Betula pendula"
+    ],
+    "sample_count": 128,
+    "fetched_at": "2026-08-07T12:09:06.716214+00:00",
+    "note": "Coordinates are real /lat_lon collection sites from NCBI GenBank records, not a curated regional survey. Coverage is sparse and geographically uneven \u2014 spans the UK, continental Europe, and some points within Poland, alongside North America and Asia \u2014 so it is a genuine improvement over synthetic data but not yet a substitute for the dedicated Polish/European provenance data being sourced separately."
+  }
 }

@@ -34,15 +34,22 @@ THIS_DIR = Path(__file__).resolve().parent
 
 
 @task(name="generate")
-def generate_task(seed: int, n_per_region: int) -> dict[str, Any]:
+def generate_task(
+    seed: int, n_per_region: int, data_source: str = "synthetic", refresh_cache: bool = False
+) -> dict[str, Any]:
     logger = get_run_logger()
-    sequences, coordinates = train_spatial_mod.generate_data(seed=seed, n_per_region=n_per_region)
-    logger.info(
-        "Generated %d sequences across %d provenance regions (%d per region).",
-        len(sequences),
-        len(REGION_NAMES),
-        len(sequences) // len(REGION_NAMES),
+    sequences, coordinates = train_spatial_mod.generate_data(
+        seed=seed, n_per_region=n_per_region, source=data_source, refresh_cache=refresh_cache
     )
+    if data_source == "synthetic":
+        logger.info(
+            "Generated %d sequences across %d provenance regions (%d per region).",
+            len(sequences),
+            len(REGION_NAMES),
+            len(sequences) // len(REGION_NAMES),
+        )
+    else:
+        logger.info("Fetched %d real geo-tagged sequences from NCBI.", len(sequences))
     return {"sequences": sequences, "coordinates": coordinates}
 
 
@@ -159,6 +166,7 @@ def publish_task(
     n_per_region: int,
     qc_report: dict[str, Any],
     parity_result: dict[str, Any],
+    data_source: str = "synthetic",
 ) -> dict[str, Any]:
     """Ensures the model is at the jvm/inference path (it already is, since
     export_task wrote it there) and writes a sibling
@@ -182,8 +190,6 @@ def publish_task(
         "test_mae_lon_deg": metrics["test_mae_lon_deg"],
         "test_mean_error_km": metrics["test_mean_error_km"],
         "baseline_mean_error_km": metrics["baseline_mean_error_km"],
-        "region_names": REGION_NAMES,
-        "region_centers": REGION_CENTERS,
         "feature_dim": train_spatial_mod.FEATURE_DIM,
         "k": train_spatial_mod.K,
         "n_per_region": n_per_region,
@@ -197,6 +203,31 @@ def publish_task(
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
+    if data_source == "synthetic":
+        # Fixed named micro-regions only exist for the synthetic generator —
+        # real NCBI-sourced coordinates aren't clustered into named regions.
+        manifest["region_names"] = REGION_NAMES
+        manifest["region_centers"] = REGION_CENTERS
+    else:
+        import ncbi_source
+
+        manifest["data_provenance"] = {
+            "source": data_source,
+            "marker_genes": list(ncbi_source.MARKER_GENES.keys()),
+            "species_queried": list(ncbi_source.SPECIES_NAMES),
+            "sample_count": qc_report["input_count"],
+            "fetched_at": manifest["timestamp"],
+            "note": (
+                "Coordinates are real /lat_lon collection sites from NCBI GenBank "
+                "records, not a curated regional survey. Coverage is sparse and "
+                "geographically uneven — spans the UK, continental Europe, and "
+                "some points within Poland, alongside North America and Asia — "
+                "so it is a genuine improvement over synthetic data but not yet a "
+                "substitute for the dedicated Polish/European provenance data "
+                "being sourced separately."
+            ),
+        }
+
     manifest_path = onnx_path.parent / "provenance_model_manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=False) + "\n")
     logger.info("Wrote manifest to %s", manifest_path)
@@ -206,7 +237,12 @@ def publish_task(
 
 
 @flow(name="tree-provenance-training-pipeline")
-def train_pipeline(seed: int = train_spatial_mod.SEED, n_per_region: int = 750) -> dict[str, Any]:
+def train_pipeline(
+    seed: int = train_spatial_mod.SEED,
+    n_per_region: int = 750,
+    data_source: str = "synthetic",
+    refresh_cache: bool = False,
+) -> dict[str, Any]:
     """Orchestrates the full training -> inference lifecycle:
 
         generate -> qc -> featurize -> train -> export -> parity_validate -> publish
@@ -216,14 +252,22 @@ def train_pipeline(seed: int = train_spatial_mod.SEED, n_per_region: int = 750) 
     sklearn beyond tolerance, the flow raises and `publish` never runs — the
     currently-deployed model under jvm/inference is left untouched.
 
+    `data_source="ncbi"` fetches real geo-tagged sequences from NCBI GenBank
+    instead of generating synthetic data (requires the `NCBI_EMAIL` env var
+    — see `ncbi_source.py`); `refresh_cache` forces re-fetching instead of
+    reusing cached raw records.
+
     Returns the manifest dict written by the `publish` task.
     """
     logger = get_run_logger()
     logger.info(
-        "Starting tree-provenance-training-pipeline (seed=%d, n_per_region=%d)", seed, n_per_region
+        "Starting tree-provenance-training-pipeline (seed=%d, n_per_region=%d, data_source=%s)",
+        seed, n_per_region, data_source,
     )
 
-    generated = generate_task(seed=seed, n_per_region=n_per_region)
+    generated = generate_task(
+        seed=seed, n_per_region=n_per_region, data_source=data_source, refresh_cache=refresh_cache
+    )
     qcd = qc_task(generated["sequences"], generated["coordinates"])
     featurized = featurize_task(qcd["sequences"], qcd["coordinates"])
     trained = train_task(featurized["X"], featurized["y"], seed=seed)
@@ -242,6 +286,7 @@ def train_pipeline(seed: int = train_spatial_mod.SEED, n_per_region: int = 750) 
         n_per_region=n_per_region,
         qc_report=qcd["qc_report"],
         parity_result=parity_result,
+        data_source=data_source,
     )
 
     logger.info("Pipeline complete. Published model + manifest to %s", output_path.parent)
@@ -249,6 +294,16 @@ def train_pipeline(seed: int = train_spatial_mod.SEED, n_per_region: int = 750) 
 
 
 if __name__ == "__main__":
-    result_manifest = train_pipeline()
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Run the Prefect-orchestrated provenance training pipeline.")
+    parser.add_argument("--data-source", choices=["synthetic", "ncbi"], default="synthetic")
+    parser.add_argument("--n-per-region", type=int, default=750)
+    parser.add_argument("--refresh-cache", action="store_true")
+    args = parser.parse_args()
+
+    result_manifest = train_pipeline(
+        n_per_region=args.n_per_region, data_source=args.data_source, refresh_cache=args.refresh_cache
+    )
     print("\n=== Final manifest ===")
     print(json.dumps(result_manifest, indent=2))

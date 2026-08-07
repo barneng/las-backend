@@ -7,9 +7,10 @@ and execute natively via the ONNX Runtime Java API. It is intentionally
 kept separate from the Kotlin production code under `jvm/` — no Python
 code ships to production, only the resulting `.onnx` artifact.
 
-This trains both prediction paths from the project brief, using synthetic data as a
-stand-in for real curated FASTA/FASTQ genomic sequences (chloroplast/nuclear marker
-regions):
+This trains both prediction paths from the project brief. Data can come from either
+a synthetic in-process generator (the default, for fast iteration without network
+access) or real NCBI GenBank sequences (chloroplast/nuclear marker regions) via
+`--data-source ncbi` — see the "Real data (NCBI GenBank)" section below:
 
 - **Path A: Species Identification** (categorical classification) — `train.py` /
   `flow.py`, documented below.
@@ -31,8 +32,8 @@ python3 -m venv .venv
 ```
 
 Verified against Python 3.9 with scikit-learn 1.6.1, skl2onnx 1.20.0,
-onnx 1.19.1, onnxruntime 1.19.2, and numpy 2.0.2 (see `requirements.txt`
-for exact pins).
+onnx 1.19.1, onnxruntime 1.19.2, numpy 2.0.2, and biopython 1.85 (see
+`requirements.txt` for exact pins).
 
 ## Run
 
@@ -156,15 +157,74 @@ orchestration layer on top, not a replacement.
 
 ## Synthetic data
 
-Real curated FASTA/FASTQ genomic data (with confirmed species labels) is
-not yet available to this pipeline, so `synth_data.py` generates a
-stand-in dataset: each species draws sequences from a slightly tilted
-per-species nucleotide composition (deliberately close to uniform, so
-the classes are learnable but not trivially separable) plus occasional
-species-specific short motifs injected at random positions. Generation is
-deterministic given a seed. When real reference sequences become
-available, swap `synth_data.generate_dataset()` for a loader over the
-real corpus — `kmer.py` and the rest of `train.py` do not need to change.
+By default, `synth_data.py` generates a stand-in dataset: each species draws
+sequences from a slightly tilted per-species nucleotide composition
+(deliberately close to uniform, so the classes are learnable but not
+trivially separable) plus occasional species-specific short motifs injected
+at random positions. Generation is deterministic given a seed.
+
+## Real data (NCBI GenBank)
+
+`ncbi_source.py` fetches real DNA sequences from NCBI GenBank via the Entrez
+API, as a drop-in alternative to the synthetic generators — pass
+`--data-source ncbi` to any of the four entrypoints below. `train.py` /
+`train_spatial.py`'s QC/featurize/train/export/validate steps are unchanged
+either way; only the data-generation step differs.
+
+```bash
+export NCBI_EMAIL="you@example.com"   # required — see below
+# export NCBI_API_KEY="..."           # optional — raises the rate limit
+
+.venv/bin/python train.py --data-source ncbi              # Path A, no Prefect
+.venv/bin/python flow.py --data-source ncbi                # Path A, Prefect-orchestrated
+.venv/bin/python train_spatial.py --data-source ncbi       # Path B, no Prefect
+.venv/bin/python flow_spatial.py --data-source ncbi         # Path B, Prefect-orchestrated
+
+# Other flags (all optional):
+#   --n-per-class / --n-per-region N   per-species fetch cap (default 750;
+#                                       real availability is usually lower)
+#   --refresh-cache                    force re-fetch, bypassing the local cache
+```
+
+**Setup**: NCBI's usage policy requires a contact email on every Entrez
+request, so `NCBI_EMAIL` must be set or `ncbi_source.py` raises immediately
+(`NcbiConfigError`) rather than silently using a hardcoded address. An
+optional `NCBI_API_KEY` raises the rate limit from 3 req/s to 10 req/s.
+
+**What it fetches**: for each of the four species in `synth_data.SPECIES_NAMES`,
+queries NCBI's `nucleotide` database for the three marker genes named in the
+project brief — `rbcL`, `matK` (chloroplast), and ITS (nuclear, matched via
+free-text search since it isn't reliably tagged via GenBank's `[Gene]`
+field). A live check while building this found roughly 100–200 usable
+records per species (well under the synthetic default of 750/class, but
+enough to train a real first-pass model) — `fetch_species_dataset` raises a
+clear error if the total falls below a minimum sample count rather than
+silently training on too little data.
+
+**Caching**: raw fetched GenBank text is cached at
+`python/training/data/ncbi_cache/<species>_<gene>.gb` (gitignored) — repeat
+runs reuse it instead of re-hitting NCBI. The cache key doesn't encode the
+fetch cap, so raising `--n-per-class` on a later run won't pull more records
+until you pass `--refresh-cache`.
+
+**Path B (provenance) caveat**: only a minority of GenBank nucleotide
+records carry a `/lat_lon` collection-site qualifier, so
+`fetch_geo_dataset`'s yield is small relative to the full record count (a
+live check found ~130 geo-tagged records total across all four species —
+enough to clear the minimum-sample guard, but far from a curated regional
+survey). Coverage is *not* US-only: it spans the UK, continental Europe, and
+several points inside Poland (including some in the Białowieża Forest
+area), alongside North America and Asia. It's a genuine improvement over
+synthetic data, but not yet a substitute for the dedicated Polish/European
+provenance data the project is separately sourcing — `flow_spatial.py`'s
+published manifest carries this caveat forward explicitly in its
+`data_provenance.note` field whenever `--data-source ncbi` is used, so the
+caveat travels with the model artifact.
+
+When real reference sequences become available from another source, swap
+`ncbi_source.py`'s fetch functions (or add a new `source=` branch in
+`generate_data()`) — `kmer.py` and the rest of `train.py`/`train_spatial.py`
+do not need to change.
 
 ## Path B: Geographic Provenance (regression)
 
@@ -238,3 +298,68 @@ contract is shared, so there's nothing provenance-specific to re-verify there).
 The manifest (`provenance_model_manifest.json`) additionally reports train/test
 MAE per axis (degrees) and mean haversine error (km) against a mean-coordinate
 baseline, so a regression in model quality is visible at a glance.
+
+## Experimental: nuclear-SNP provenance validation (FORGENIUS)
+
+**This is a standalone research script, not wired into `train_spatial.py`/
+`flow_spatial.py` — it does not affect the production provenance model.**
+
+The project brief calls for Path B to eventually use real nuclear SNPs. Both
+the synthetic generator and the NCBI GenBank real-data path (above) use
+k-mer composition as a stand-in signal, which is weak for fine-grained
+geography (the NCBI run only beat a mean-coordinate baseline by ~8%).
+`forgenius_source.py` / `forgenius_validate.py` answer a narrower question:
+**does real nuclear-SNP genotype data actually predict location better,
+before investing in the much larger production integration this would
+require?**
+
+Data source: the [FORGENIUS project](https://doi.org/10.1111/1755-0998.70115)
+(EU H2020, successor to GenTree) published real, quality-filtered SNP
+genotypes for our 4 species, freely downloadable (CC BY 4.0, no login) from
+[Figshare](https://doi.org/10.6084/m9.figshare.28741400).
+
+**Two caveats, upfront:**
+
+1. **No Polish coverage.** Checked directly against the VCF sample names —
+   country coverage per species spans the UK, Ireland, Scandinavia, DACH,
+   Iberia, Italy, Romania, and Turkey, but **zero Polish samples** in any of
+   the 4 target species. This does not close the gap the project is
+   separately pursuing via Polish organizations.
+2. **Not production-ready even if it validates well.** SNP genotypes require
+   a different Kotlin-side pipeline stage (targeted-locus alignment/
+   genotyping against reference sequences) that doesn't exist today — this
+   script only answers the Python-side modeling question.
+
+### Setup
+
+Requires one manual step: the paper's Table S1 (GCU code → country,
+coordinates, altitude) is Open Access but its PMC download link sits behind
+a bot-defense proof-of-work challenge that blocks scripted fetches. Download
+it yourself via browser from the paper's Supporting Information
+(`MEN-26-e70115-s008.xlsx`) and save it to
+`python/training/data/forgenius_cache/table_s1_gcu.xlsx`.
+
+### Run
+
+```bash
+# Start with the smallest VCF (Pinus sylvestris, ~6MB) for a fast feedback loop:
+.venv/bin/python forgenius_validate.py --species "Pinus sylvestris"
+
+# Then all 4 species (downloads VCFs up to ~300MB each on first run, cached after):
+.venv/bin/python forgenius_validate.py
+```
+
+Per species, this fetches/caches the FORGENIUS VCF (`forgenius_source.py`
+caches to `data/forgenius_cache/`), keeps the top `--max-snps` (default
+2000) biallelic sites by minor allele frequency (`--min-maf`, default 0.1;
+MAF is read directly from the VCF's `AC`/`AN` INFO fields, not recomputed),
+mean-imputes missing genotype calls, joins each sample's embedded GCU code
+(e.g. `GBR00001_282`) to real coordinates via Table S1, and fits a
+per-species `RandomForestRegressor` — reported the same way as the
+production manifest (test MAE per axis, mean haversine error vs. a
+mean-coordinate baseline), so results are directly comparable to the NCBI
+run's numbers.
+
+Note that genotype loci are per-species (each species has its own private
+SNP panel) — unlike the k-mer approach, there's no shared feature space to
+pool across species, so this trains 4 independent models, not one.

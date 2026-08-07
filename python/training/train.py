@@ -87,15 +87,37 @@ MODEL_OUTPUT_PATH = str(model_output_path())
 
 
 def generate_data(
-    seed: int = SEED, n_per_class: int = 750
+    seed: int = SEED,
+    n_per_class: int = 750,
+    source: str = "synthetic",
+    refresh_cache: bool = False,
 ) -> tuple[list[str], list[int]]:
-    """Step 1: generate the synthetic labeled dataset.
+    """Step 1: obtain the labeled dataset.
+
+    `source="synthetic"` (default): generates a deterministic synthetic
+    dataset via `synth_data.generate_dataset` — `n_per_class` sequences per
+    species, exactly.
+
+    `source="ncbi"`: fetches real sequences from NCBI GenBank via
+    `ncbi_source.fetch_species_dataset` — `n_per_class` is used as a
+    per-species *cap*, not an exact count (real availability varies by
+    species/marker gene and is usually far below the synthetic default of
+    750). `seed` is ignored in this case. `refresh_cache` forces re-fetching
+    from NCBI instead of reusing any cached raw records.
 
     Returns (sequences, labels) — parallel lists; labels are ints 0..3
     matching SPECIES_NAMES / DEFAULT_LABELS order.
     """
-    sequences, labels = generate_dataset(n_per_class=n_per_class, seed=seed)
-    return sequences, labels
+    if source == "synthetic":
+        return generate_dataset(n_per_class=n_per_class, seed=seed)
+    elif source == "ncbi":
+        import ncbi_source
+
+        return ncbi_source.fetch_species_dataset(
+            max_per_species=n_per_class, refresh_cache=refresh_cache
+        )
+    else:
+        raise ValueError(f"Unknown data source: {source!r} (expected 'synthetic' or 'ncbi')")
 
 
 def run_qc(
@@ -268,11 +290,13 @@ def validate_onnx(
     return float(agreement)
 
 
-def main() -> None:
+def main(source: str = "synthetic", n_per_class: int = 750, refresh_cache: bool = False) -> None:
     output_path = model_output_path()
 
-    print("=== 1. Generating synthetic dataset ===")
-    sequences, labels = generate_data(seed=SEED, n_per_class=750)
+    print(f"=== 1. Generating dataset (source={source}) ===")
+    sequences, labels = generate_data(
+        seed=SEED, n_per_class=n_per_class, source=source, refresh_cache=refresh_cache
+    )
     print(f"Generated {len(sequences)} sequences across {len(LABELS)} species "
           f"({len(sequences) // len(LABELS)} per class).")
 
@@ -305,4 +329,21 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Train the tree species classifier (Path A).")
+    parser.add_argument(
+        "--data-source", choices=["synthetic", "ncbi"], default="synthetic",
+        help="'synthetic' (default): generated in-process. 'ncbi': real sequences "
+             "fetched from NCBI GenBank (requires NCBI_EMAIL env var).",
+    )
+    parser.add_argument(
+        "--n-per-class", type=int, default=750,
+        help="Synthetic: exact sequences per species. NCBI: per-species fetch cap.",
+    )
+    parser.add_argument(
+        "--refresh-cache", action="store_true",
+        help="NCBI only: force re-fetch instead of reusing cached raw records.",
+    )
+    args = parser.parse_args()
+    main(source=args.data_source, n_per_class=args.n_per_class, refresh_cache=args.refresh_cache)

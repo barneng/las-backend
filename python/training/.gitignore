@@ -3,3 +3,10 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+
+# Raw fetched NCBI records — regenerable, not committed.
+data/ncbi_cache/
+
+# Downloaded FORGENIUS VCFs (large, regenerable) and the manually-downloaded
+# Table S1 metadata file — not committed.
+data/forgenius_cache/

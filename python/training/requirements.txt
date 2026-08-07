@@ -13,3 +13,11 @@ pytest==8.4.2
 # release verified to install cleanly (no dependency conflicts with the
 # pins above) on Python 3.9.
 prefect==3.4.25
+
+# Real-data source (ncbi_source.py): Entrez E-utilities client + GenBank
+# parsing. Verified to install cleanly on Python 3.9 alongside the pins above.
+biopython==1.85
+
+# FORGENIUS SNP validation (forgenius_source.py): reads the manually
+# downloaded Table S1 GCU-metadata .xlsx. Pure-Python, no pandas needed.
+openpyxl==3.1.5

@@ -31,9 +31,13 @@ THIS_DIR = Path(__file__).resolve().parent
 
 
 @task(name="generate")
-def generate_task(seed: int, n_per_class: int) -> dict[str, Any]:
+def generate_task(
+    seed: int, n_per_class: int, data_source: str = "synthetic", refresh_cache: bool = False
+) -> dict[str, Any]:
     logger = get_run_logger()
-    sequences, labels = train_mod.generate_data(seed=seed, n_per_class=n_per_class)
+    sequences, labels = train_mod.generate_data(
+        seed=seed, n_per_class=n_per_class, source=data_source, refresh_cache=refresh_cache
+    )
     logger.info(
         "Generated %d sequences across %d species (%d per class).",
         len(sequences),
@@ -153,6 +157,7 @@ def publish_task(
     n_per_class: int,
     qc_report: dict[str, Any],
     parity_result: dict[str, Any],
+    data_source: str = "synthetic",
 ) -> dict[str, Any]:
     """Ensures the model is at the jvm/inference path (it already is, since
     export_task wrote it there) and writes a sibling `model_manifest.json`
@@ -186,6 +191,17 @@ def publish_task(
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
+    if data_source != "synthetic":
+        import ncbi_source
+
+        manifest["data_provenance"] = {
+            "source": data_source,
+            "marker_genes": list(ncbi_source.MARKER_GENES.keys()),
+            "species_queried": list(train_mod.LABELS),
+            "sample_count": qc_report["input_count"],
+            "fetched_at": manifest["timestamp"],
+        }
+
     manifest_path = onnx_path.parent / "model_manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=False) + "\n")
     logger.info("Wrote manifest to %s", manifest_path)
@@ -195,7 +211,12 @@ def publish_task(
 
 
 @flow(name="tree-species-training-pipeline")
-def train_pipeline(seed: int = train_mod.SEED, n_per_class: int = 750) -> dict[str, Any]:
+def train_pipeline(
+    seed: int = train_mod.SEED,
+    n_per_class: int = 750,
+    data_source: str = "synthetic",
+    refresh_cache: bool = False,
+) -> dict[str, Any]:
     """Orchestrates the full training -> inference lifecycle:
 
         generate -> qc -> featurize -> train -> export -> parity_validate -> publish
@@ -205,12 +226,22 @@ def train_pipeline(seed: int = train_mod.SEED, n_per_class: int = 750) -> dict[s
     the flow raises and `publish` never runs — the currently-deployed model
     under jvm/inference is left untouched.
 
+    `data_source="ncbi"` fetches real sequences from NCBI GenBank instead of
+    generating synthetic data (requires the `NCBI_EMAIL` env var — see
+    `ncbi_source.py`); `refresh_cache` forces re-fetching instead of reusing
+    cached raw records.
+
     Returns the manifest dict written by the `publish` task.
     """
     logger = get_run_logger()
-    logger.info("Starting tree-species-training-pipeline (seed=%d, n_per_class=%d)", seed, n_per_class)
+    logger.info(
+        "Starting tree-species-training-pipeline (seed=%d, n_per_class=%d, data_source=%s)",
+        seed, n_per_class, data_source,
+    )
 
-    generated = generate_task(seed=seed, n_per_class=n_per_class)
+    generated = generate_task(
+        seed=seed, n_per_class=n_per_class, data_source=data_source, refresh_cache=refresh_cache
+    )
     qcd = qc_task(generated["sequences"], generated["labels"])
     featurized = featurize_task(qcd["sequences"], qcd["labels"])
     trained = train_task(featurized["X"], featurized["y"], seed=seed)
@@ -229,6 +260,7 @@ def train_pipeline(seed: int = train_mod.SEED, n_per_class: int = 750) -> dict[s
         n_per_class=n_per_class,
         qc_report=qcd["qc_report"],
         parity_result=parity_result,
+        data_source=data_source,
     )
 
     logger.info("Pipeline complete. Published model + manifest to %s", output_path.parent)
@@ -236,6 +268,16 @@ def train_pipeline(seed: int = train_mod.SEED, n_per_class: int = 750) -> dict[s
 
 
 if __name__ == "__main__":
-    result_manifest = train_pipeline()
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Run the Prefect-orchestrated species training pipeline.")
+    parser.add_argument("--data-source", choices=["synthetic", "ncbi"], default="synthetic")
+    parser.add_argument("--n-per-class", type=int, default=750)
+    parser.add_argument("--refresh-cache", action="store_true")
+    args = parser.parse_args()
+
+    result_manifest = train_pipeline(
+        n_per_class=args.n_per_class, data_source=args.data_source, refresh_cache=args.refresh_cache
+    )
     print("\n=== Final manifest ===")
     print(json.dumps(result_manifest, indent=2))

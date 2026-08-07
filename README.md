@@ -169,7 +169,8 @@ cd jvm && ./gradlew test
 ## Python training (offline)
 
 Regenerates the ONNX model artifacts consumed by `:inference`, one per prediction path.
-Both are currently trained on **synthetic** data; `kmer.py` is written to match the JVM
+Data source defaults to **synthetic** generation but can be switched to real NCBI
+GenBank sequences with `--data-source ncbi`; `kmer.py` is written to match the JVM
 `KmerFeatureExtractor` bit-for-bit and is shared by both paths.
 
 ```bash
@@ -183,7 +184,11 @@ python3 -m venv .venv
 # Path B — geographic provenance regression (tree_provenance_model.onnx)
 .venv/bin/python train_spatial.py   # or flow_spatial.py for the Prefect-orchestrated, parity-gated version
 
-.venv/bin/python -m pytest          # feature-parity + regression tests (test_kmer.py, test_spatial.py)
+# Real data instead of synthetic (requires NCBI_EMAIL env var — see python/training/README.md):
+.venv/bin/python train.py --data-source ncbi
+.venv/bin/python train_spatial.py --data-source ncbi
+
+.venv/bin/python -m pytest          # feature-parity + regression tests, incl. test_ncbi_source.py
 ```
 
 See [`python/training/README.md`](python/training/README.md) for the full breakdown of
