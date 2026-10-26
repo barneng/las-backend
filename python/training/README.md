@@ -347,7 +347,20 @@ it yourself via browser from the paper's Supporting Information
 
 # Then all 4 species (downloads VCFs up to ~300MB each on first run, cached after):
 .venv/bin/python forgenius_validate.py
+
+# Hold out whole stands (GCUs) instead of individual trees:
+.venv/bin/python forgenius_validate.py --group-split
 ```
+
+**Random vs. group split.** By default the script does a single random 75/25
+split over individual trees, so trees from the same GCU land in both train
+and test — it measures how well the model recognises *already-sampled*
+populations (the reference-database lookup case). `--group-split` instead runs
+5-fold `GroupKFold` over GCU codes, so every tree is scored by a model that
+never saw any tree from its stand, and the baseline is recomputed per fold.
+That's the honest estimate for stands missing from the reference set. Expect
+the group-split numbers to be worse; the gap between the two is a rough
+measure of how much the model relies on having sampled the exact stand.
 
 Per species, this fetches/caches the FORGENIUS VCF (`forgenius_source.py`
 caches to `data/forgenius_cache/`), keeps the top `--max-snps` (default

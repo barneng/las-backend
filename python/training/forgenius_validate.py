@@ -34,7 +34,7 @@ from typing import Any
 import numpy as np
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.metrics import mean_absolute_error
-from sklearn.model_selection import train_test_split
+from sklearn.model_selection import GroupKFold, train_test_split
 
 import forgenius_source
 from synth_data import SPECIES_NAMES
@@ -43,6 +43,7 @@ from train_spatial import haversine_km
 SEED = 42
 N_ESTIMATORS = 300
 MAX_DEPTH = 8
+GROUP_SPLIT_FOLDS = 5
 
 
 def validate_species(
@@ -52,6 +53,7 @@ def validate_species(
     max_snps: int,
     min_maf: float,
     refresh_cache: bool,
+    group_split: bool = False,
 ) -> dict[str, Any]:
     X, coordinates, sample_ids = forgenius_source.fetch_genotype_dataset(
         species,
@@ -62,18 +64,14 @@ def validate_species(
         refresh_cache=refresh_cache,
     )
     y = np.array(coordinates, dtype=np.float64)
-    n_gcus = len({forgenius_source.extract_gcu_code(s) for s in sample_ids})
+    groups = np.array([forgenius_source.extract_gcu_code(s) for s in sample_ids])
+    n_gcus = len(set(groups))
 
-    X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.25, random_state=SEED)
+    y_true, test_preds, baseline_pred = evaluate(X, y, groups, group_split=group_split)
 
-    reg = RandomForestRegressor(n_estimators=N_ESTIMATORS, max_depth=MAX_DEPTH, random_state=SEED, n_jobs=-1)
-    reg.fit(X_train, y_train)
-    test_preds = reg.predict(X_test)
-
-    test_mae = mean_absolute_error(y_test, test_preds, multioutput="raw_values")
-    baseline_pred = np.tile(y_train.mean(axis=0), (y_test.shape[0], 1))
-    baseline_km = haversine_km(y_test, baseline_pred)
-    test_km = haversine_km(y_test, test_preds)
+    test_mae = mean_absolute_error(y_true, test_preds, multioutput="raw_values")
+    baseline_km = haversine_km(y_true, baseline_pred)
+    test_km = haversine_km(y_true, test_preds)
 
     return {
         "species": species,
@@ -84,12 +82,56 @@ def validate_species(
         "test_mae_lon_deg": float(test_mae[1]),
         "test_mean_error_km": float(test_km.mean()),
         "baseline_mean_error_km": float(baseline_km.mean()),
+        "split": "group" if group_split else "random",
     }
+
+
+def _fit_predict(X_train: np.ndarray, y_train: np.ndarray, X_test: np.ndarray) -> np.ndarray:
+    reg = RandomForestRegressor(n_estimators=N_ESTIMATORS, max_depth=MAX_DEPTH, random_state=SEED, n_jobs=-1)
+    reg.fit(X_train, y_train)
+    return reg.predict(X_test)
+
+
+def group_folds(groups: np.ndarray, n_splits: int = GROUP_SPLIT_FOLDS):
+    """Yields (train_idx, test_idx) pairs where every GCU lands wholly on one
+    side of each split, so the model is always scored on stands it never saw
+    during training. Each sample is in exactly one test fold.
+    """
+    n_splits = min(n_splits, len(set(groups)))
+    return GroupKFold(n_splits=n_splits).split(np.zeros(len(groups)), groups=groups)
+
+
+def evaluate(
+    X: np.ndarray, y: np.ndarray, groups: np.ndarray, group_split: bool
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Returns (y_true, predictions, mean-coordinate baseline predictions).
+
+    Random split (default): one 75/25 split over individual trees. Trees from
+    the same GCU fall on both sides, so this measures how well the model
+    recognises populations it has already sampled.
+
+    Group split: GroupKFold over GCUs, pooling each fold's held-out
+    predictions. This measures how well the model places trees from stands
+    absent from training — the honest worst case. A single 25% group holdout
+    would only test ~4 of ~15 GCUs, so k-fold is used for a stabler estimate.
+    The baseline is recomputed per fold from that fold's training mean.
+    """
+    if not group_split:
+        X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.25, random_state=SEED)
+        baseline = np.tile(y_train.mean(axis=0), (y_test.shape[0], 1))
+        return y_test, _fit_predict(X_train, y_train, X_test), baseline
+
+    preds = np.empty_like(y)
+    baseline = np.empty_like(y)
+    for train_idx, test_idx in group_folds(groups):
+        preds[test_idx] = _fit_predict(X[train_idx], y[train_idx], X[test_idx])
+        baseline[test_idx] = y[train_idx].mean(axis=0)
+    return y, preds, baseline
 
 
 def _print_report(result: dict[str, Any]) -> None:
     improvement = 100.0 * (1.0 - result["test_mean_error_km"] / result["baseline_mean_error_km"])
-    print(f"\n=== {result['species']} ===")
+    print(f"\n=== {result['species']} ({result['split']} split) ===")
     print(f"Samples: {result['n_samples']} across {result['n_gcus']} GCUs, {result['n_snps']} SNP loci used")
     print(f"Test MAE: lat={result['test_mae_lat_deg']:.4f} deg, lon={result['test_mae_lon_deg']:.4f} deg")
     print(
@@ -109,6 +151,11 @@ def main() -> None:
     parser.add_argument("--max-snps", type=int, default=2000)
     parser.add_argument("--min-maf", type=float, default=0.1)
     parser.add_argument("--refresh-cache", action="store_true")
+    parser.add_argument(
+        "--group-split",
+        action="store_true",
+        help=f"Hold out whole GCUs ({GROUP_SPLIT_FOLDS}-fold GroupKFold) instead of a random per-tree split.",
+    )
     args = parser.parse_args()
 
     species_list = args.species or SPECIES_NAMES
@@ -122,6 +169,7 @@ def main() -> None:
                 max_snps=args.max_snps,
                 min_maf=args.min_maf,
                 refresh_cache=args.refresh_cache,
+                group_split=args.group_split,
             )
         except Exception as exc:
             print(f"\n=== {species} FAILED: {exc} ===")
